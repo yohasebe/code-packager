@@ -11,6 +11,7 @@ This project provides two bash scripts, `code-packager` and `code-unpackager`, t
 
 ### Change Log
 
+- [Dec 02, 2026] Fixed binary detection of very small and non-UTF-8 files, target directories given as a symbolic link or with a trailing slash or quotes, and restoration through symbolic links in the destination or from malformed entries; unreadable files and names with a newline are skipped with a warning; `file` is no longer required
 - [Dec 02, 2026] Fixed `-m` option, filenames containing quotes, exact restoration of file contents, and rejection of entries that point outside the destination directory
 - [Nov 10, 2024] Added support for including/excluding specific filenames using `-I` and `-E` options
 - [Sep 15, 2024] `code-unpackager` script added
@@ -30,7 +31,7 @@ This project provides two bash scripts, `code-packager` and `code-unpackager`, t
 - 😀 **Easy Installation and Usage:**
    - Available as a Homebrew formula for macOS users and supports manual installation on various platforms. The scripts offer a range of options to customize the code packaging and unpacking process, providing flexibility and control over the output.
 - 🖼️ **Binary File Handling:**
-   - Automatically omits the contents of binary files for efficiency, ensuring that only relevant code is included in the packaged output. This feature streamlines the code packaging process and enhances the usability of the resulting JSON file.
+   - Automatically omits the contents of binary files (files that contain NUL bytes or are not valid UTF-8) for efficiency, ensuring that only relevant code is included in the packaged output. This feature streamlines the code packaging process and enhances the usability of the resulting JSON file.
 
 ## Installation
 
@@ -51,13 +52,12 @@ That's it! The `code-packager` and `code-unpackager` commands should now be avai
 
 - `git`
 - `jq`
-- `file`
 - `zip`
 
 On a Debian-based Linux distribution, you can install these dependencies with:
 
 ```bash
-sudo apt-get install git jq file zip
+sudo apt-get install git jq zip
 ```
 
 2. Identify a directory in your system's PATH variable where you want to place the scripts. You can check the directories in your PATH variable by running the following command:

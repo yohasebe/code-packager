@@ -2,6 +2,9 @@
 
 # Test script for code-packager
 
+# Number of failed tests
+failures=0
+
 # Function to run the code-packager with given options and compare the output
 run_test() {
     local test_name="$1"
@@ -16,6 +19,7 @@ run_test() {
         echo "Test passed: $test_name"
     else
         echo "Test failed: $test_name"
+        failures=$((failures + 1))
         echo "Expected output pattern:"
         echo "$expected_output_pattern"
         echo "Actual output:"
@@ -41,8 +45,14 @@ check() {
         echo "Test passed: $test_name"
     else
         echo "Test failed: $test_name"
+        failures=$((failures + 1))
     fi
     echo "------------------------"
+}
+
+# Function to check that a command fails
+fails() {
+    ! "$@" > /dev/null 2>&1
 }
 
 # Get the current directory
@@ -95,7 +105,8 @@ test_help_info() {
 
 # Test case 7: Empty directory
 test_empty_dir() {
-    local temp_dir=$(mktemp -d)
+    local temp_dir
+    temp_dir=$(mktemp -d) || exit 1
     local options="-t $temp_dir -o empty_dir.json"
     local expected_output_pattern=$'JSON output saved to: empty_dir.json\nDirectory tree:'
     run_test "Empty directory" "$options" "$expected_output_pattern"
@@ -105,13 +116,17 @@ test_empty_dir() {
 
 # Test case 8: Respecting .gitignore
 test_gitignore() {
-    local temp_dir=$(mktemp -d)
-    touch "$temp_dir/ignored.txt"
+    local temp_dir
+    temp_dir=$(mktemp -d) || exit 1
+    git init -q "$temp_dir"
+    touch "$temp_dir/ignored.txt" "$temp_dir/kept.txt"
     echo "ignored.txt" > "$temp_dir/.gitignore"
     local options="-t $temp_dir -o gitignore_test.json"
     local expected_output_pattern=$'JSON output saved to: gitignore_test.json\nDirectory tree:'
     run_test "Respecting .gitignore" "$options" "$expected_output_pattern"
     validate_json "gitignore_test.json"
+    check "Files ignored by .gitignore are excluded" \
+        jq -e '[.files[].filename] == ["kept.txt"]' gitignore_test.json
     rm -rf "$temp_dir" # Cleanup
 }
 
@@ -124,7 +139,8 @@ test_invalid_option() {
 
 # Test case 10: Output directory specified
 test_output_directory() {
-    local temp_dir=$(mktemp -d)
+    local temp_dir
+    temp_dir=$(mktemp -d) || exit 1
     local options="-t $current_dir -o $temp_dir"
     local expected_output_pattern=$'JSON output saved to: '"$temp_dir/$(basename "$current_dir").json"$'\nDirectory tree:'
     run_test "Output directory specified" "$options" "$expected_output_pattern"
@@ -134,7 +150,8 @@ test_output_directory() {
 
 # Test case 11: Limiting search depth
 test_max_depth() {
-    local temp_dir=$(mktemp -d)
+    local temp_dir
+    temp_dir=$(mktemp -d) || exit 1
     mkdir -p "$temp_dir/sub"
     touch "$temp_dir/top.txt" "$temp_dir/sub/nested.txt"
     local options="-t $temp_dir -o code.json -m 1"
@@ -148,61 +165,80 @@ test_max_depth() {
 
 # Test case 12: Including specific filenames
 test_include_specific_filenames() {
-    local temp_dir=$(mktemp -d)
+    local temp_dir
+    temp_dir=$(mktemp -d) || exit 1
     touch "$temp_dir/README.md" "$temp_dir/LICENSE"
+    touch "$temp_dir/other.md"
     local options="-t $temp_dir -o code.json -I README.md -I LICENSE"
     local expected_output_pattern=$'JSON output saved to: code.json\nDirectory tree:'
     run_test "Including specific filenames" "$options" "$expected_output_pattern"
     validate_json "code.json"
+    check "Only the specified filenames are included" \
+        jq -e '[.files[].filename] | sort == ["LICENSE", "README.md"]' code.json
     rm -rf "$temp_dir"
 }
 
 # Test case 13: Excluding specific filenames
 test_exclude_specific_filenames() {
-    local temp_dir=$(mktemp -d)
+    local temp_dir
+    temp_dir=$(mktemp -d) || exit 1
     touch "$temp_dir/README.md" "$temp_dir/LICENSE" "$temp_dir/test.txt"
-    local options="-t $temp_dir -o code.json -E README.md -E LICENSE"
+    touch "$temp_dir/notes.md" "$temp_dir/data.csv"
+    local options="-t $temp_dir -o code.json -E README.md -E LICENSE -e .csv"
     local expected_output_pattern=$'JSON output saved to: code.json\nDirectory tree:'
     run_test "Excluding specific filenames" "$options" "$expected_output_pattern"
     validate_json "code.json"
+    check "Specified filenames and extensions are excluded" \
+        jq -e '[.files[].filename] | sort == ["notes.md", "test.txt"]' code.json
     rm -rf "$temp_dir"
 }
 
 # Test case 14: Combining extensions and filenames
 test_combine_extensions_and_filenames() {
-    local temp_dir=$(mktemp -d)
+    local temp_dir
+    temp_dir=$(mktemp -d) || exit 1
     touch "$temp_dir/test.py" "$temp_dir/README.md" "$temp_dir/LICENSE"
     local options="-t $temp_dir -o code.json -i .py -I README.md -E LICENSE"
     local expected_output_pattern=$'JSON output saved to: code.json\nDirectory tree:'
     run_test "Combining extensions and filenames" "$options" "$expected_output_pattern"
     validate_json "code.json"
+    check "Included extensions and filenames are packaged" \
+        jq -e '[.files[].filename] | sort == ["README.md", "test.py"]' code.json
     rm -rf "$temp_dir"
 }
 
 # Test case 15: Case sensitivity test
 test_case_sensitivity() {
-    local temp_dir=$(mktemp -d)
-    touch "$temp_dir/README.md" "$temp_dir/readme.md"
+    local temp_dir
+    temp_dir=$(mktemp -d) || exit 1
+    touch "$temp_dir/readme.md"
     local options="-t $temp_dir -o code.json -I README.md"
     local expected_output_pattern=$'JSON output saved to: code.json\nDirectory tree:'
     run_test "Case sensitivity" "$options" "$expected_output_pattern"
     validate_json "code.json"
+    check "Filenames are matched case-sensitively" \
+        jq -e '.files == []' code.json
     rm -rf "$temp_dir"
 }
 
 # Test case 16: Non-existent filename
 test_nonexistent_filename() {
-    local temp_dir=$(mktemp -d)
+    local temp_dir
+    temp_dir=$(mktemp -d) || exit 1
+    touch "$temp_dir/unrelated.txt"
     local options="-t $temp_dir -o code.json -I NONEXISTENT"
     local expected_output_pattern=$'JSON output saved to: code.json\nDirectory tree:'
     run_test "Non-existent filename" "$options" "$expected_output_pattern"
     validate_json "code.json"
+    check "A non-existent filename matches nothing" \
+        jq -e '.files == []' code.json
     rm -rf "$temp_dir"
 }
 
 # Test case 17: Filenames with quotes and spaces
 test_special_filenames() {
-    local temp_dir=$(mktemp -d)
+    local temp_dir
+    temp_dir=$(mktemp -d) || exit 1
     touch "$temp_dir/it's.txt" "$temp_dir/q\"uote.txt" "$temp_dir/sp ace.txt"
     local options="-t $temp_dir -o code.json"
     local expected_output_pattern=$'JSON output saved to: code.json\nDirectory tree:'
@@ -224,6 +260,119 @@ test_invalid_max_depth() {
     local options="-t . -o output.json -m x"
     local expected_output_pattern="Error: Invalid value for -m option."
     run_test "Invalid max depth" "$options" "$expected_output_pattern"
+}
+
+# Test case 20: Binary detection
+test_binary_detection() {
+    local temp_dir
+    temp_dir=$(mktemp -d) || exit 1
+    printf 'z' > "$temp_dir/one_byte.txt"
+    printf 'caf\xc3\xa9\n' > "$temp_dir/utf8.txt"
+    printf 'a\000b' > "$temp_dir/nul.bin"
+    printf '\xff\xfe' > "$temp_dir/invalid.bin"
+    printf '\xf4\x90\x80\x80' > "$temp_dir/out_of_range.bin"
+    ./code-packager -t "$temp_dir" -o code.json > /dev/null
+    check "Small and UTF-8 text files keep their contents" \
+        jq -e '[.files[] | select(.content != null) | [.filename, .content]] | sort
+               == [["one_byte.txt", "z"], ["utf8.txt", "caf\u00e9\n"]]' code.json
+    check "NUL bytes and invalid UTF-8 are treated as binary" \
+        jq -e '[.files[] | select(.content == null) | .filename] | sort
+               == ["invalid.bin", "nul.bin", "out_of_range.bin"]' code.json
+    rm -rf "$temp_dir"
+}
+
+# Test case 21: Unreadable files are skipped with a warning
+test_unreadable_file() {
+    local temp_dir
+    temp_dir=$(mktemp -d) || exit 1
+    echo "hidden" > "$temp_dir/unreadable.txt"
+    echo "public" > "$temp_dir/readable.txt"
+    chmod 000 "$temp_dir/unreadable.txt"
+    if [ -r "$temp_dir/unreadable.txt" ]; then
+        echo "Test skipped: Unreadable files (the file is readable by this user)"
+        echo "------------------------"
+    else
+        local options="-t $temp_dir -o code.json"
+        local expected_output_pattern="Warning: Cannot read '.*unreadable.txt'; skipped."
+        run_test "Unreadable files are reported" "$options" "$expected_output_pattern"
+        check "Unreadable files are skipped" \
+            jq -e '[.files[].filename] == ["readable.txt"]' code.json
+    fi
+    chmod 644 "$temp_dir/unreadable.txt"
+    rm -rf "$temp_dir"
+}
+
+# Test case 22: Trailing slash on the target directory
+test_trailing_slash() {
+    local temp_dir
+    temp_dir=$(mktemp -d) || exit 1
+    mkdir -p "$temp_dir/sub"
+    touch "$temp_dir/top.txt" "$temp_dir/sub/nested.txt"
+    ./code-packager -t "$temp_dir/" -o code.json > /dev/null
+    check "Trailing slash on the target directory keeps relative paths" \
+        jq -e '[.files[] | .path + .filename] | sort == ["/sub/nested.txt", "/top.txt"]' code.json
+    rm -rf "$temp_dir"
+}
+
+# Test case 23: Quotes and shell syntax in the directory and filter
+test_shell_syntax_in_names() {
+    local temp_dir
+    temp_dir=$(mktemp -d) || exit 1
+    mkdir -p "$temp_dir/two\"words"
+    touch "$temp_dir/two\"words/f\$(x)" "$temp_dir/two\"words/other"
+    ./code-packager -t "$temp_dir/two\"words" -o code.json -I 'f$(x)' > /dev/null 2>&1
+    check "Quotes and shell syntax in names are taken literally" \
+        jq -e '[.files[].filename] == ["f$(x)"]' code.json
+    rm -rf "$temp_dir"
+}
+
+# Test case 24: Target directory given as a symbolic link
+test_symlinked_target() {
+    local temp_dir
+    temp_dir=$(mktemp -d) || exit 1
+    mkdir -p "$temp_dir/real/sub"
+    touch "$temp_dir/real/top.txt" "$temp_dir/real/sub/nested.txt"
+    ln -s real "$temp_dir/link"
+    local target
+    local i=0
+    for target in "$temp_dir/link" "$temp_dir/link/"; do
+        i=$((i + 1))
+        check "Symbolic link as the target directory ($(basename "$target")${target##*link}) succeeds" \
+            ./code-packager -t "$target" -o "$temp_dir/link$i.json"
+        check "Symbolic link as the target directory ($(basename "$target")${target##*link}) packages its files" \
+            jq -e '[.files[] | .path + .filename] | sort == ["/sub/nested.txt", "/top.txt"]' "$temp_dir/link$i.json"
+    done
+    rm -rf "$temp_dir"
+}
+
+# Test case 25: Names with a newline are skipped with a warning
+test_newline_in_name() {
+    local temp_dir
+    temp_dir=$(mktemp -d) || exit 1
+    echo "kept" > "$temp_dir/keep"
+    touch "$temp_dir/a"$'\n'"b"
+    local options="-t $temp_dir -o code.json"
+    local expected_output_pattern="Warning: Name contains a newline: '.*a"$'\n'"b'; skipped."
+    run_test "Names with a newline are reported" "$options" "$expected_output_pattern"
+    check "Names with a newline are skipped" \
+        jq -e '[.files[].filename] == ["keep"]' code.json
+    check "Packages without names with a newline can be restored" \
+        ./code-unpackager -j code.json -d "$temp_dir/restored" -s
+    check "Restored files match the originals" \
+        cmp -s "$temp_dir/keep" "$temp_dir/restored/keep"
+    rm -rf "$temp_dir"
+}
+
+# Test case 26: A newline above the target directory does not matter
+test_newline_above_target() {
+    local temp_dir
+    temp_dir=$(mktemp -d) || exit 1
+    mkdir -p "$temp_dir/first"$'\n'"second/src"
+    touch "$temp_dir/first"$'\n'"second/src/keep.txt"
+    ./code-packager -t "$temp_dir/first"$'\n'"second/src" -o code.json > /dev/null 2>&1
+    check "A newline above the target directory does not skip files" \
+        jq -e '[.files[].filename] == ["keep.txt"]' code.json
+    rm -rf "$temp_dir"
 }
 
 # Cleanup function to remove generated files
@@ -251,6 +400,16 @@ test_nonexistent_filename
 test_special_filenames
 test_invalid_option_exit_status
 test_invalid_max_depth
+test_binary_detection
+test_unreadable_file
+test_trailing_slash
+test_shell_syntax_in_names
+test_symlinked_target
+test_newline_in_name
+test_newline_above_target
 
 # Cleanup generated files
 cleanup
+
+echo "Failures: $failures"
+[ "$failures" -eq 0 ]
