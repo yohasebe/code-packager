@@ -24,6 +24,18 @@ run_test() {
     echo "------------------------"
 }
 
+# Function to report the result of a check
+check() {
+    local test_name="$1"
+    shift
+    if "$@"; then
+        echo "Test passed: $test_name"
+    else
+        echo "Test failed: $test_name"
+    fi
+    echo "------------------------"
+}
+
 # Function to create a test JSON file
 create_test_json() {
     cat << EOF > test.json
@@ -58,6 +70,11 @@ EOF
 cleanup() {
     rm -f test.json
     rm -rf test_output
+}
+
+# Function to compare two directories
+same_tree() {
+    diff -r "$1" "$2" > /dev/null
 }
 
 # Test case 1: Basic functionality
@@ -126,6 +143,42 @@ test_invalid_json() {
     rm -f invalid.json
 }
 
+# Test case 7: Entries that point outside the destination are rejected
+test_path_traversal() {
+    local temp_dir=$(mktemp -d)
+    mkdir -p "$temp_dir/dest"
+    cat << 'EOF' > "$temp_dir/traversal.json"
+{"files": [
+  {"filename": "safe.txt", "content": "safe", "path": "/"},
+  {"filename": "escaped.txt", "content": "escaped", "path": "/../"}
+]}
+EOF
+    cat << 'EOF' > "$temp_dir/traversal_name.json"
+{"files": [{"filename": "../escaped.txt", "content": "escaped", "path": "/"}]}
+EOF
+    local options="-j $temp_dir/traversal.json -d $temp_dir/dest -s"
+    local expected_output_pattern="Error: Invalid file entry in JSON"
+    run_test "Path traversal in path" "$options" "$expected_output_pattern"
+    options="-j $temp_dir/traversal_name.json -d $temp_dir/dest -s"
+    run_test "Path traversal in filename" "$options" "$expected_output_pattern"
+    check "Nothing is written when an entry is rejected" \
+        test -z "$(find "$temp_dir" -type f -not -name '*.json')"
+    rm -rf "$temp_dir"
+}
+
+# Test case 8: Round trip with code-packager restores files exactly
+test_round_trip() {
+    local temp_dir=$(mktemp -d)
+    mkdir -p "$temp_dir/src/sub"
+    printf 'no trailing newline' > "$temp_dir/src/noeol.txt"
+    printf 'trailing blank lines\n\n\n' > "$temp_dir/src/sub/blank.txt"
+    printf 'quote\n' > "$temp_dir/src/sub/it's.txt"
+    ./code-packager -t "$temp_dir/src" -o "$temp_dir/packed.json" > /dev/null
+    ./code-unpackager -j "$temp_dir/packed.json" -d "$temp_dir/restored" -s > /dev/null
+    check "Round trip restores files exactly" same_tree "$temp_dir/src" "$temp_dir/restored"
+    rm -rf "$temp_dir"
+}
+
 # Clean up before running tests
 cleanup
 
@@ -136,6 +189,8 @@ test_nonexistent_json
 test_version_info
 test_help_info
 test_invalid_json
+test_path_traversal
+test_round_trip
 
 # Clean up after running tests
 cleanup

@@ -33,6 +33,18 @@ validate_json() {
     fi
 }
 
+# Function to report the result of a check
+check() {
+    local test_name="$1"
+    shift
+    if "$@"; then
+        echo "Test passed: $test_name"
+    else
+        echo "Test failed: $test_name"
+    fi
+    echo "------------------------"
+}
+
 # Get the current directory
 current_dir=$(pwd)
 
@@ -122,10 +134,16 @@ test_output_directory() {
 
 # Test case 11: Limiting search depth
 test_max_depth() {
-    local options="-t $current_dir -o code.json -m 1"
+    local temp_dir=$(mktemp -d)
+    mkdir -p "$temp_dir/sub"
+    touch "$temp_dir/top.txt" "$temp_dir/sub/nested.txt"
+    local options="-t $temp_dir -o code.json -m 1"
     local expected_output_pattern=$'JSON output saved to: code.json\nDirectory tree:'
     run_test "Limiting search depth" "$options" "$expected_output_pattern"
     validate_json "code.json"
+    check "Limiting search depth excludes nested files" \
+        test "$(jq -r '[.files[].filename] | join(",")' code.json)" = "top.txt"
+    rm -rf "$temp_dir"
 }
 
 # Test case 12: Including specific filenames
@@ -182,6 +200,32 @@ test_nonexistent_filename() {
     rm -rf "$temp_dir"
 }
 
+# Test case 17: Filenames with quotes and spaces
+test_special_filenames() {
+    local temp_dir=$(mktemp -d)
+    touch "$temp_dir/it's.txt" "$temp_dir/q\"uote.txt" "$temp_dir/sp ace.txt"
+    local options="-t $temp_dir -o code.json"
+    local expected_output_pattern=$'JSON output saved to: code.json\nDirectory tree:'
+    run_test "Filenames with quotes and spaces" "$options" "$expected_output_pattern"
+    validate_json "code.json"
+    check "Filenames with quotes and spaces are all packaged" \
+        test "$(jq -r '[.files[].filename] | sort | join(",")' code.json)" = "it's.txt,q\"uote.txt,sp ace.txt"
+    rm -rf "$temp_dir"
+}
+
+# Test case 18: Invalid option exits with an error
+test_invalid_option_exit_status() {
+    check "Invalid option exits with an error" \
+        bash -c '! ./code-packager -t . -o output.json -x > /dev/null 2>&1'
+}
+
+# Test case 19: Invalid max depth
+test_invalid_max_depth() {
+    local options="-t . -o output.json -m x"
+    local expected_output_pattern="Error: Invalid value for -m option."
+    run_test "Invalid max depth" "$options" "$expected_output_pattern"
+}
+
 # Cleanup function to remove generated files
 cleanup() {
     rm -f code.json code.zip empty_dir.json gitignore_test.json output.json
@@ -204,6 +248,9 @@ test_exclude_specific_filenames
 test_combine_extensions_and_filenames
 test_case_sensitivity
 test_nonexistent_filename
+test_special_filenames
+test_invalid_option_exit_status
+test_invalid_max_depth
 
 # Cleanup generated files
 cleanup

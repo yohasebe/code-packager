@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # Version information
-VERSION="0.3.1"
+VERSION="0.3.2"
 
 # Function to display help
 show_help() {
@@ -91,32 +91,43 @@ if [ "$SILENT" = false ]; then
     fi
 fi
 
+# An entry is safe when its filename is a single path component and its path
+# has no ".." component, so that nothing is written outside the destination
+is_safe_entry() {
+    local filename="$1"
+    local path="$2"
+    [[ -n "$filename" && "$filename" != */* && "$filename" != "." && "$filename" != ".." ]] || return 1
+    [[ -n "$path" && "/$path/" != *"/../"* ]] || return 1
+}
+
+# Validate every entry before writing anything
+while read -r file; do
+    filename=$(jq -r '.filename | strings' <<< "$file")
+    path=$(jq -r '.path | strings' <<< "$file")
+    if ! is_safe_entry "$filename" "$path"; then
+        echo "Error: Invalid file entry in JSON: $file"
+        exit 1
+    fi
+done < <(jq -c '.files[]' "$JSON_FILE")
+
 # Create destination directory if it doesn't exist
 mkdir -p "$DESTINATION_DIRECTORY"
 
-# Iterate through the files in the JSON file
-jq -c '.files[]' "$JSON_FILE" | while read -r file; do
-    filename=$(echo "$file" | jq -r '.filename')
-    content=$(echo "$file" | jq -r '.content')
-    path=$(echo "$file" | jq -r '.path')
-
-    # Validate each file entry
-    if [ -z "$filename" ] || [ -z "$path" ]; then
-        echo "Error: Invalid file entry in JSON. Missing 'filename' or 'path'."
-        exit 1
-    fi
+# Restore each file
+while read -r file; do
+    filename=$(jq -r '.filename' <<< "$file")
+    path=$(jq -r '.path' <<< "$file")
 
     # Create the directory structure
-    full_path="$DESTINATION_DIRECTORY$path"
+    full_path="$DESTINATION_DIRECTORY/${path#/}"
     mkdir -p "$full_path"
 
-    # Write the file content
-    if [ "$content" != "null" ]; then
-        echo "$content" > "$full_path/$filename"
+    # Write the file content as is; binary files (content is null) are created empty
+    if [ "$(jq -r '.content | type' <<< "$file")" = "string" ]; then
+        jq -j '.content' <<< "$file" > "$full_path/$filename"
     else
-        # Create an empty file for binary files (content is null)
-        touch "$full_path/$filename"
+        : > "$full_path/$filename"
     fi
-done
+done < <(jq -c '.files[]' "$JSON_FILE")
 
 echo "Folder structure restored to: $DESTINATION_DIRECTORY"

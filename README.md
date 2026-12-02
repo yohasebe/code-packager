@@ -1,5 +1,8 @@
 # Code Packager and Unpackager for LLMs 📦
 
+> [!NOTE]
+> This project is no longer maintained and the repository is archived. The scripts and the Homebrew formula remain available as they are. For actively developed tools with a similar purpose, see [Repomix](https://github.com/yamadashy/repomix), [gitingest](https://github.com/coderamp-labs/gitingest), and [code2prompt](https://github.com/mufeedvh/code2prompt).
+
 **Bridging the Gap Between Complex Codebase 🖥️ and AI 🤖**
 
 Effortlessly package and unpack your codebase into and from a single JSON file, ready to be analyzed and understood by large language models (LLMs) like GPT-4, Claude, Command R, and Gemini.
@@ -8,6 +11,7 @@ This project provides two bash scripts, `code-packager` and `code-unpackager`, t
 
 ### Change Log
 
+- [Dec 02, 2026] Fixed `-m` option, filenames containing quotes, exact restoration of file contents, and rejection of entries that point outside the destination directory
 - [Nov 10, 2024] Added support for including/excluding specific filenames using `-I` and `-E` options
 - [Sep 15, 2024] `code-unpackager` script added
 - [Jun 22, 2024] `max_depth` option added

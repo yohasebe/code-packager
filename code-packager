@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # Version information
-VERSION="0.3.1"
+VERSION="0.3.2"
 
 # Default values
 INCLUDE_EXT=()     # Array to store include extensions
@@ -14,6 +14,7 @@ INCLUDE_DOT_FILES=0  # Exclude dot files and folders by default
 DIRECTORY_PATH=""    # Initialize directory path as empty
 OUTPUT_FILE=""       # Initialize output file path as empty
 ZIP_OUTPUT=0         # Disable zipping the output file by default
+MAX_DEPTH=""         # Unlimited search depth by default
 
 # Function to display help
 show_help() {
@@ -31,6 +32,7 @@ show_help() {
     echo "  -g <respect_gitignore>  0 to disable, 1 to enable respecting files as per .gitignore (default: enabled)."
     echo "  -d <include_dot_files>  0 to exclude, 1 to include dot files and folders (default: excluded)."
     echo "  -z <zip_output>         0 to disable, 1 to enable zipping the output file (default: disabled)."
+    echo "  -m <max_depth>          Limit the maximum depth of the search (default: unlimited)."
     echo "  -v, --version           Display version information and exit."
     echo "  -h, --help              Display this help and exit."
     echo ""
@@ -77,7 +79,7 @@ check_dependencies() {
 }
 
 # Parse command line arguments
-while getopts "t:o:i:I:e:E:s:g:d:z:vh-" opt; do
+while getopts "t:o:i:I:e:E:s:g:d:z:m:vh-" opt; do
     case $opt in
         t) DIRECTORY_PATH="${OPTARG}" ;;
         o) OUTPUT_FILE="${OPTARG}" ;;
@@ -95,6 +97,12 @@ while getopts "t:o:i:I:e:E:s:g:d:z:vh-" opt; do
         g) RESPECT_GITIGNORE="${OPTARG}" ;;
         d) INCLUDE_DOT_FILES="${OPTARG}" ;;
         z) ZIP_OUTPUT="${OPTARG}" ;;
+        m) MAX_DEPTH="${OPTARG}"
+            if ! [[ "$MAX_DEPTH" =~ ^[0-9]+$ ]]; then
+                echo "Error: Invalid value for -m option. Please provide a non-negative integer."
+                exit 1
+            fi
+            ;;
         v) show_version
            exit 0 ;;
         h) show_help
@@ -107,6 +115,8 @@ while getopts "t:o:i:I:e:E:s:g:d:z:vh-" opt; do
              *) echo "Error: Invalid option -${OPTARG}. Use -h or --help for usage information." >&2
                 exit 1 ;;
            esac ;;
+        \?) echo "Use -h or --help for usage information." >&2
+            exit 1 ;;
     esac
 done
 
@@ -171,22 +181,29 @@ process_file() {
 
     local filesize=$($STAT_CMD "$file")
     if [ "$filesize" -le $((MAX_SIZE * 1024)) ]; then
-        if is_binary "$file"; then
-            local content="null" # Do not include content for binary files
-        else
-            local content=$(jq -Rs . < "$file")
-        fi
         local filename=$(basename "$file")
-        local dirpath=$(dirname "$file" | sed "s|^$DIRECTORY_PATH||")
-        echo "{\"filename\":\"$filename\", \"content\":$content, \"path\":\"$dirpath/\"}"
+        local dirpath=$(dirname "$file")
+        dirpath="${dirpath#"$DIRECTORY_PATH"}"
+        if is_binary "$file"; then
+            # Do not include content for binary files
+            jq -n --arg filename "$filename" --arg path "$dirpath/" \
+                '{filename: $filename, content: null, path: $path}'
+        else
+            jq -Rs --arg filename "$filename" --arg path "$dirpath/" \
+                '{filename: $filename, content: ., path: $path}' < "$file"
+        fi
     fi
 }
 
-export -f process_file is_binary
-export STAT_CMD MAX_SIZE DIRECTORY_PATH RESPECT_GITIGNORE INCLUDE_DOT_FILES
-
 # Construct the find command
-find_command="find \"$DIRECTORY_PATH\" -type f"
+find_command="find \"$DIRECTORY_PATH\""
+
+# Limit the search depth if requested
+if [ -n "$MAX_DEPTH" ]; then
+    find_command+=" -maxdepth $MAX_DEPTH"
+fi
+
+find_command+=" -type f"
 
 # Exclude dot files if INCLUDE_DOT_FILES is 0
 if [ "$INCLUDE_DOT_FILES" -eq 0 ]; then
@@ -251,14 +268,13 @@ if [ ${#INCLUDE_EXT[@]} -eq 0 ] && [ ${#INCLUDE_FILES[@]} -eq 0 ] && \
     find_command+=" \\)"
 fi
 
-# Execute find command, filter out excluded files, and process files
-find_result=$(eval "$find_command")
+# Execute find command and process each file (NUL-separated to allow any filename)
+json_array=$(set -o pipefail
+    eval "$find_command -print0" | while IFS= read -r -d '' file; do process_file "$file"; done | jq -s .)
 if [[ $? -ne 0 ]]; then
-  echo "Error: find command failed with error:"
-  echo "$find_result"
+  echo "Error: Failed to collect files from '$DIRECTORY_PATH'."
   exit 1
 fi
-json_array=$(echo "$find_result" | xargs -I {} bash -c 'process_file "{}"' | jq -s .)
 
 # Output the JSON object using jq and pretty print
 echo "{\"files\":$json_array}" | jq . > "$OUTPUT_FILE"
